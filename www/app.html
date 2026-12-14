@@ -422,17 +422,19 @@ function loanInfo(l){
   const curPaid=!!cur&&isPaid(cur);
   const target=sched.find(m=>!isPaid(m))||null;
   const day=Number(l.dueDay)||(parse(l.start)?parse(l.start).getDate():1);
-  const due=target?dueDate(day,ymDate(target)):null;
+  const noDate=!l.start;
+  const due=target&&!noDate?dueDate(day,ymDate(target)):null;
   const d=due?days(due,now):null;
   let pill;
   if(cleared||!target)pill=["paid","Cleared"];
+  else if(noDate)pill=["","No due date yet"];
   else if(d<0)pill=["over","Overdue "+(-d)+"d"];
   else if(curPaid&&target>thisYM&&d>7)pill=["paid",(n===1?MON[ymDate(cur).getMonth()]:ymLabel(cur))+" paid"];
   else if(d<=7)pill=["soon",d===0?"Due today":"Due in "+d+"d"];
   else pill=["","Due "+due.getDate()+" "+MON[due.getMonth()]+(due.getFullYear()!==now.getFullYear()?" "+String(due.getFullYear()).slice(2):"")];
   const perYear=n?amt*12/n:0;
   const left=amt>0?Math.ceil(balance/amt):0;
-  const dueNow=!cleared&&target&&target<=thisYM;
+  const dueNow=!cleared&&!noDate&&target&&target<=thisYM;
   return{freq,n,amt,sched,total,paid,balance,cleared,cur,curPaid,target,due,d,pill,perYear,left,dueNow,pct:total?paid/total*100:0};
 }
 function saveInfo(s){
@@ -689,7 +691,7 @@ function renderLoans(){
      const markYM=i.curPaid&&!(i.target&&i.target<=thisYM)?null:i.target;
      return`
    <article class="card ${i.cleared?"cleared":""}">
-    <div class="top"><div><div class="name">${esc(l.name)}</div><div class="who">${esc(l.lender||"")}${l.rate?` · ${l.rate}% p.a.`:""} · ${esc(i.freq)}</div></div><span class="pill ${i.pill[0]}">${i.pill[1]}</span></div>
+    <div class="top"><div><div class="name">${esc(l.name)}</div><div class="who">${[esc(l.lender||""),l.rate?l.rate+"% p.a.":"",esc(i.freq)].filter(Boolean).join(" · ")}</div></div><span class="pill ${i.pill[0]}">${i.pill[1]}</span></div>
     <div class="kv">
      <div><div class="k">Repayment</div><div class="v">${naira(i.amt)} <span style="color:var(--muted);font-size:12px">/ ${FREQ_SHORT[i.freq]}</span></div></div>
      <div><div class="k">${i.n?"Per year":"Payment type"}</div><div class="v">${i.n?naira(i.perYear):"Single payment"}</div></div>
@@ -698,7 +700,7 @@ function renderLoans(){
     </div>
     <div class="prog" aria-label="${Math.round(i.pct)}% repaid"><i style="width:${i.pct.toFixed(1)}%"></i></div>
     <div class="hist">${naira(i.paid)} repaid of ${naira(i.total)} · ${(l.payments||[]).length} payment${(l.payments||[]).length===1?"":"s"}${i.cleared?"":` · ${i.left} payment${i.left===1?"":"s"} left`}${(l.payments||[]).length?`<br>Recent: ${(l.payments||[]).slice().sort().slice(-4).map(ymLabel).join(", ")}`:""}</div>
-    <div class="actions">${i.cleared?"":(i.curPaid&&!markYM?`<button class="btn small ghost" data-pay="${l.id}" data-ym="${i.cur}">Undo ${ymLabel(i.cur)} payment</button>`:markYM?`<button class="btn small" data-pay="${l.id}" data-ym="${markYM}">Mark ${ymLabel(markYM)} paid</button>`:"")}
+    <div class="actions">${i.cleared?"":(i.curPaid&&!markYM?`<button class="btn small ghost" data-pay="${l.id}" data-ym="${i.cur}">Undo ${ymLabel(i.cur)} payment</button>`:markYM?`<button class="btn small" data-pay="${l.id}" data-ym="${markYM}">${i.n===0?"Mark as paid":"Mark "+ymLabel(markYM)+" paid"}</button>`:"")}
      <button class="btn ghost small" data-hist="${l.id}">Payments</button><button class="btn ghost small" data-editloan="${l.id}">Edit</button></div>
    </article>`}).join(""):`<div class="list"><div class="empty">No loans added. Tap “Add loan” and choose how often you repay: monthly, quarterly, every 6 months, yearly or once.</div></div>`}
   </div>`;
@@ -806,6 +808,10 @@ function openSettings(){
     <label for="cp2">New password again<input id="cp2" type="password" autocomplete="new-password"></label>
     <p class="err" id="cpErr"></p>
     <button type="button" class="btn small" id="cpBtn" disabled>Change password</button></div>
+   <div class="set-sec"><h3>Update loans from a list</h3>
+    <p>Paste a loan list code. You'll see every change before anything is saved.</p>
+    <textarea id="loanCode" class="mono-box" style="min-height:80px" placeholder="Paste the code that starts with LOANS1:"></textarea>
+    <div class="actions"><button type="button" class="btn ghost small" id="loanCodeGo">Review changes</button></div></div>
    <div class="set-sec"><h3>Backup</h3>
     <p>Copy an encrypted backup code and keep it somewhere safe (your email or notes). It can only be opened with your current password.</p>
     <div class="actions"><button type="button" class="btn ghost small" id="copyBackup">Copy backup code</button></div></div>
@@ -825,6 +831,7 @@ function openSettings(){
     catch(e){openSheet("Backup code",`<p class="sub full">Copying isn't allowed here. Press and hold the code to select and copy it.</p><textarea class="full mono-box" readonly id="bkText" style="min-height:160px">${esc(code)}</textarea><div class="foot"><span></span><div><button type="button" class="btn" id="bkDone">Done</button></div></div>`);
       $("#bkText").select();$("#bkDone").onclick=closeSheet}};
   $("#goRestore").onclick=()=>openRestore(false);
+  $("#loanCodeGo").onclick=()=>{const list=parseLoanCode($("#loanCode").value);if(!list){toast("That code isn't a loan list. Copy the whole code and try again.");return}openLoanImport(list)};
 }
 function openRestore(fromLock){
   openSheet("Restore from backup",`
@@ -843,6 +850,54 @@ function openRestore(fromLock){
 }
 
 
+
+/* ================= update loans from a list code ================= */
+function parseLoanCode(t){
+  t=(t||"").replace(/\s+/g,"");const m=t.match(/^LOANS1:(.+)$/);if(!m)return null;
+  try{const arr=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]),c=>c.charCodeAt(0))));
+    if(!Array.isArray(arr))return null;
+    return arr.map(r=>({name:String(r[0]),freq:FREQ[r[1]]!==undefined?r[1]:"Monthly",amount:Number(r[2])||0,balance:Number(r[3])||0})).filter(r=>r.name)}catch(e){return null}
+}
+const normName=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+function openLoanImport(list){
+  const used=new Set();
+  const rows=list.map(r=>{const k=normName(r.name);
+    let hit=state.loans.find(l=>!used.has(l.id)&&normName(l.name)===k)||state.loans.find(l=>{const e=normName(l.name);return !used.has(l.id)&&e.length>=4&&k.length>=4&&(e.startsWith(k)||k.startsWith(e))});
+    if(hit)used.add(hit.id);return Object.assign({},r,{match:hit?hit.id:"new"})});
+  const total=list.reduce((a,r)=>a+r.balance,0);
+  const opts=r=>`<option value="new" ${r.match==="new"?"selected":""}>Add as a new loan</option>`+state.loans.map(l=>`<option value="${l.id}" ${r.match===l.id?"selected":""}>Update “${esc(l.name)}”</option>`).join("");
+  const draw=()=>{
+    const matched=new Set(rows.map(r=>r.match).filter(x=>x!=="new"));
+    const gone=state.loans.filter(l=>!matched.has(l.id));
+    openSheet("Review loan update",`
+     <p class="sub full">${list.length} loans on your list · total balance <b>${naira(total)}</b>. Check each one, then tap Apply.</p>
+     ${rows.map((r,i)=>`<div class="full card" style="padding:10px 12px;gap:6px">
+       <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(r.name)}</b><span class="amt">${naira(r.balance)}</span></div>
+       <div class="fine">${r.freq==="One-off"?"One-off payment":esc(r.freq)+" · "+naira(r.amount)+" per repayment"}</div>
+       <select id="imp-${i}" data-imp="${i}" aria-label="What to do with ${esc(r.name)}">${opts(r)}</select></div>`).join("")}
+     ${gone.length?`<div class="set-sec"><h3>Not on your list: delete as cleared?</h3><p>Untick any loan you still owe.</p>
+       ${gone.map(l=>`<label class="full" style="flex-direction:row;align-items:center;gap:10px;font-size:14px;color:var(--ink)"><input type="checkbox" style="width:auto" id="del-${l.id}" data-del="${l.id}" checked> ${esc(l.name)} <span class="amt">${naira(loanInfo(l).balance)}</span></label>`).join("")}</div>`:""}
+     <p class="fine full">Updated loans start fresh from today's balance, with no due date yet. Tap Edit on a loan to add its due date.</p>
+     <div class="foot"><span></span><div><button type="button" class="btn ghost" id="impCancel">Cancel</button><button type="submit" class="btn">Apply</button></div></div>`);
+    document.querySelectorAll("[data-imp]").forEach(sel=>sel.onchange=()=>{const i=+sel.dataset.imp,v=sel.value;
+      if(v!=="new")rows.forEach((r,j)=>{if(j!==i&&r.match===v)r.match="new"});rows[i].match=v;draw()});
+    $("#impCancel").onclick=closeSheet;
+    $("#sheetForm").onsubmit=e=>{e.preventDefault();
+      const del=new Set([...document.querySelectorAll("[data-del]")].filter(c=>c.checked).map(c=>c.dataset.del));
+      const stamp="Balance updated "+now.getDate()+" "+MON[now.getMonth()]+" "+now.getFullYear()+".";
+      let upd=0,add=0;
+      change(()=>{
+        rows.forEach(r=>{const vals={freq:r.freq,monthly:r.freq==="One-off"?r.balance:r.amount,total:r.balance,payments:[],start:"",months:"",dueDay:""};
+          const l=r.match!=="new"&&state.loans.find(x=>x.id===r.match);
+          if(l){Object.assign(l,vals);l.notes=((l.notes||"").replace(/\s*Balance updated [^.]*\.\s*/g," ").trim()+" "+stamp).trim();upd++}
+          else{state.loans.push(Object.assign({id:uid(),name:r.name,lender:"",principal:"",rate:"",notes:stamp},vals));add++}});
+        state.loans=state.loans.filter(l=>!del.has(l.id));
+        ui.tab="loans";saveUI();
+      });
+      closeSheet();toast(`${upd} updated · ${add} added · ${del.size} deleted`);};
+  };
+  draw();
+}
 /* ================= voice commands ================= */
 const NUMW={one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,a:1,an:1};
 function parseAmount(t){
